@@ -60,9 +60,15 @@ and reported in the launch result's `warnings`; any other unknown dialog stops a
   part's property only in ROOT.DSN was seen to crash the load here (2024 template) and to be ignored in the
   2025 templates (see Schematic edits below); either way it does not work, and the tools refuse it.
 - **Crash-report prompt:** after a Proteus crash, the next start asks ("Reports Uploading") whether to send
-  reports to Labcenter; the tools always answer No.
+  reports to Labcenter; the tools always answer No (a posted Escape, no mouse).
 - **Simulation Log** is a separate top-level popup in some projects (2024 templates), docked in others.
-- **Virtual Terminal:** raw bytes show as characters; `terminal_mode("Hex Display Mode")` switches to hex.
+- **Virtual Terminal:** raw bytes show as characters; `terminal_mode("Hex Display Mode")` switches to hex. Its context menu opens on a posted right-click and its items take posted WM_COMMANDs,
+  so terminal options need no mouse.
+- **Actuators and placement read the real cursor:** posted or sent mouse messages on the schematic canvas do
+  nothing to LOGICSTATE/BUTTON parts (also with the button state faked through SetKeyboardState, and with
+  WM_NCHITTEST/WM_SETCURSOR first), and a posted drop click places no part. The canvas DLLs import
+  GetCursorPos, GetAsyncKeyState and WindowFromPoint, so they hit-test the real cursor. sim_click and
+  schematic_place_devices therefore use the real mouse (checked 2026-11-17).
 - **8086 model:** internal memory 0x00000-0x0FFFF (DBG_MEM_SIZE); the program loads at 0800:0000, so the
   interrupt vector table at 0000:0000 is writable RAM. Keep a stack inside your own segment.
 

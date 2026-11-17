@@ -256,23 +256,9 @@ class Session:
         for h in _windows(self.pid):
             if win32gui.GetWindowText(h) != "Reports Uploading" or win32gui.GetClassName(h) != "QWidget":
                 continue
-            l, t, r, b = win32gui.GetWindowRect(h)
-            # Qt draws its own buttons (no Win32 children); "No" sits at the bottom right of the 344x231 box
-            x, y = l + round((r - l) * 0.80), t + round((b - t) * 0.84)
-            if not BACKGROUND["on"]:
-                try:
-                    win32gui.SetForegroundWindow(h)
-                except Exception:
-                    pass
-                win32api.SetCursorPos((x, y))
-                time.sleep(0.2)
-                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-                time.sleep(0.08)
-                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-            else:
-                # Escape rejects a Qt dialog (= No) and needs no mouse
-                win32gui.PostMessage(h, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0)
-                win32gui.PostMessage(h, win32con.WM_KEYUP, win32con.VK_ESCAPE, 0)
+            # Escape rejects a Qt dialog (= No); posted, so it needs neither the mouse nor the focus
+            win32gui.PostMessage(h, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0)
+            win32gui.PostMessage(h, win32con.WM_KEYUP, win32con.VK_ESCAPE, 0)
             time.sleep(1.0)
             self.warnings.append("declined Proteus's crash-report upload prompt (an earlier run crashed)")
 
@@ -981,56 +967,62 @@ class Session:
 
     def terminal_mode(self, item: str = "Hex Display Mode", on: bool = True, window: int | None = None) -> dict:
         """Set a check item of a Virtual Terminal's right-click menu (e.g. "Hex Display Mode", "Echo Typed
-        Characters") with real mouse clicks.  Returns the menu items seen and the item's state before."""
+        Characters") without the mouse: a posted right-click opens the menu (it pops up briefly wherever the
+        cursor is), its items are read and it is closed with Escape, then the item's command is posted to the
+        terminal and the menu is read again to confirm.  Returns the menu items and the item's state before."""
         h = window or (self.terminal_windows() or [None])[0]
         if h is None:
             raise GuiError("no Virtual Terminal window (is the simulation running?)")
-        l, t, r, b = win32gui.GetWindowRect(h)
-        win32gui.SetWindowPos(h, win32con.HWND_TOPMOST, 0, 0, 0, 0, win32con.SWP_NOMOVE | win32con.SWP_NOSIZE)
-        try:
-            self.real_click((l + r) // 2, (t + b) // 2, hold=0.1, button="right")
-            deadline = time.time() + 3
-            menu = None
-            while time.time() < deadline and menu is None:
-                found = []
-                win32gui.EnumWindows(lambda w, _: found.append(w) if win32gui.GetClassName(w) == "#32768"
-                                     and win32gui.IsWindowVisible(w)
-                                     and win32process.GetWindowThreadProcessId(w)[1] == self.pid else None, None)
-                menu = found[0] if found else None
-                time.sleep(0.1)
-            if menu is None:
+        items, entry = self._terminal_menu(h)
+        name = next((n for n in entry if n.lower() == item.lower()), None)
+        if name is None:
+            raise GuiError(f"no menu item {item!r}; items: {items}")
+        cid, checked = entry[name]
+        if checked != on:
+            win32gui.PostMessage(h, win32con.WM_COMMAND, cid, 0)
+            time.sleep(0.5)
+            if self._terminal_menu(h)[1][name][1] != on:
+                raise GuiError(f"{item!r} did not change in the terminal's menu")
+        return {"item": item, "was_on": checked, "on": on, "items": items}
+
+    def _terminal_menu(self, h: int) -> tuple[list[str], dict[str, tuple[int, bool]]]:
+        """Open a terminal's context menu with a posted right-click, read it (name -> (command id, checked))
+        and close it again with Escape.  The cursor is not moved."""
+        def menus():
+            found = []
+            win32gui.EnumWindows(lambda w, _: found.append(w) if win32gui.GetClassName(w) == "#32768"
+                                 and win32gui.IsWindowVisible(w)
+                                 and win32process.GetWindowThreadProcessId(w)[1] == self.pid else None, None)
+            return found
+
+        _, _, r, b = win32gui.GetClientRect(h)
+        point = (b // 2) << 16 | (r // 2)
+        win32gui.PostMessage(h, win32con.WM_RBUTTONDOWN, win32con.MK_RBUTTON, point)
+        time.sleep(0.1)
+        win32gui.PostMessage(h, win32con.WM_RBUTTONUP, 0, point)
+        deadline = time.time() + 3
+        while not (found := menus()):
+            if time.time() > deadline:
                 raise GuiError("the terminal's context menu did not open")
+            time.sleep(0.1)
+        menu = found[0]
+        try:
             hm = win32gui.SendMessage(menu, 0x01E1, 0, 0)          # MN_GETHMENU
-            items, index, checked = [], None, None
+            items, entry = [], {}
             for i in range(user32.GetMenuItemCount(hm)):
                 buf = ctypes.create_unicode_buffer(256)
                 user32.GetMenuStringW(hm, i, buf, 256, win32con.MF_BYPOSITION)
-                name = buf.value.replace("&", "").split("	")[0]
+                name = buf.value.replace("&", "").split("\t")[0]
                 if name:
                     items.append(name)
-                if name.lower() == item.lower():
-                    index = i
-                    checked = bool(user32.GetMenuState(hm, i, win32con.MF_BYPOSITION) & win32con.MF_CHECKED)
-            if index is None or checked == on:
-                win32gui.PostMessage(menu, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0)
-                if index is None:
-                    raise GuiError(f"no menu item {item!r}; items: {items}")
-                return {"item": item, "was_on": checked, "on": on, "items": items}
-            rect = ctypes.wintypes.RECT()
-            if not user32.GetMenuItemRect(None, hm, index, ctypes.byref(rect)) or rect.right <= rect.left:
-                win32gui.PostMessage(menu, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0)
-                raise GuiError(f"could not locate the menu item {item!r} on screen; not clicking")
-            x, y = (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
-            win32api.SetCursorPos((x, y))
-            time.sleep(0.2)
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-            time.sleep(0.08)
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
-            time.sleep(0.3)
-            return {"item": item, "was_on": checked, "on": on, "items": items}
+                    state = user32.GetMenuState(hm, i, win32con.MF_BYPOSITION)
+                    entry[name] = (user32.GetMenuItemID(hm, i), bool(state & win32con.MF_CHECKED))
+            return items, entry
         finally:
-            win32gui.SetWindowPos(h, win32con.HWND_NOTOPMOST, 0, 0, 0, 0,
-                                  win32con.SWP_NOMOVE | win32con.SWP_NOSIZE)
+            win32gui.PostMessage(menu, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0)
+            deadline = time.time() + 3
+            while menus() and time.time() < deadline:
+                time.sleep(0.1)
 
     def terminal_type(self, text: str, delay: float = 0.08, windows: list[int] | None = None) -> int:
         """Type `text` into Virtual Terminal windows by posting WM_CHAR (no focus needed).  Returns the

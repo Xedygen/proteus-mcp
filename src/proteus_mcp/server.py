@@ -34,8 +34,9 @@ sim_log, screenshot, screenshot_part, sheet_image, terminal_screenshot, terminal
 debug_memory -> sim_stop -> proteus_close -> project_export to hand the result over.
 Annotated parts (U1 ...) are edited live: proteus_launch -> proteus_edit_component(ref, {...}, save=True).
 If Proteus shows a dialog the tools do not know, dialog_answer reads or answers it.
-Schematic edits need Proteus closed on that project. Proteus runs visibly; sim_click, terminal_mode and
-schematic_place_devices move the real mouse, so the user should leave it alone while they run.
+Schematic edits need Proteus closed on that project. Proteus runs visibly; sim_click and
+schematic_place_devices move the real mouse (Proteus reads the real cursor there), so the user should leave
+it alone while they run. Everything else, terminal_mode included, uses window messages only.
 
 MASM 5.10 is not shipped: if firmware_build says it is not found, ask the user for the folder with MASM.EXE and
 LINK.EXE and call masm_location(path=...).
@@ -1026,7 +1027,8 @@ def terminal_type(text: str) -> dict:
 def terminal_mode(item: str = "Hex Display Mode", on: bool = True, terminal: int = 0) -> dict:
     """Switch a Virtual Terminal right-click option during a running simulation: "Hex Display Mode" (shows
     received bytes as hex, as labs ask for raw data), "Echo Typed Characters", "Pause". `terminal` is the
-    index into the open terminal windows. Uses the real mouse (background mode must be off)."""
+    index into the open terminal windows. No mouse: the menu is driven with window messages (it flashes up
+    for a moment), so it also works in background mode."""
     s = _require_session()
     if s.sim_state() != "running":
         raise ValueError("the simulation must be running (sim_start)")

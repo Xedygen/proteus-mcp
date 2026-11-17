@@ -94,8 +94,9 @@ Verified on this machine (Proteus 8.6 SP2, build 23525) unless marked otherwise.
   line) and wire labels, which is how the templates do it.
 - **Annotated parts** (U1, R3, ...) keep their properties in ROOT.CDB, which only Proteus may write: offline
   edits are refused, and `proteus_edit_component(save=True)` changes them through Proteus instead.
-- **New device types** are placed through the Pick Devices dialog with the real mouse; button presses, the
-  pot and terminal hex mode use it too. The user should not move the mouse while these run.
+- **New device types** are placed through the Pick Devices dialog with the real mouse; button presses and the
+  pot use it too (Proteus reads the real cursor there, so posted messages cannot stand in). The user should
+  not move the mouse while these run. Terminal options (hex mode) need no mouse.
 - **Firmware:** 8086 programs only (MASM 5.10 in DOSBox). PIC/AVR HEX firmware is not handled (unverified,
   no lab needs it).
 - **Generators** are left out of Proteus's netlist (Proteus's behaviour); `net_of` adds them from the sheet.
@@ -146,8 +147,7 @@ Where things live when installed:
 Run from a source checkout (`python -m proteus_mcp`), the workspace and labs are `work\` and `labs\` in the
 repo instead. `lab_list` is a convenience; `project_open` takes any `.pdsprj` path.
 
-Proteus runs visibly on the desktop. `sim_click`, `terminal_mode` and `schematic_place_devices` move the
-real mouse, so leave it alone while they run. (`PROTEUS_MCP_BACKGROUND=1` hides Proteus off-screen; it was a
+Proteus runs visibly on the desktop. `sim_click` and `schematic_place_devices` move the real mouse, so leave it alone while they run. (`PROTEUS_MCP_BACKGROUND=1` hides Proteus off-screen; it was a
 development aid, and the oscilloscope does not draw there.)
 
 ## Connect a client
@@ -205,7 +205,7 @@ If Claude Desktop cannot find `uvx`, use its full path (`where uvx`, usually
 | `schematic_set_property`, `schematic_set_value` | Properties / value of unannotated parts, offline (annotated ones live in ROOT.CDB: use `proteus_edit_component` with `save=True`) |
 | `schematic_add_generator` | Digital clock generator on a pin, e.g. 9600 Hz on the 8251's TxC/RxC |
 | `schematic_delete`, `schematic_move` | Delete a part or generator with its wires (annotated parts such as an 8251 are deleted by Proteus itself, then the terminals, generators and junctions left at the far ends are tidied); move a part, dragging its wires along (re-routed where needed) |
-| `terminal_mode` | Virtual Terminal options during a run, e.g. Hex Display Mode (real mouse) |
+| `terminal_mode` | Virtual Terminal options during a run, e.g. Hex Display Mode (window messages, no mouse) |
 | `lab_list` | Lab folders with their PDF, template and reference solutions |
 | `schematic_labels` | Offline list of net names (terminals, wire labels) and the pins wired to them |
 | `schematic_check` | Offline: unconnected pins per part, terminals whose partner is missing or misspelled, parts outside the sheet border (they simulate but cannot be seen or clicked) |
@@ -217,7 +217,7 @@ If Claude Desktop cannot find `uvx`, use its full path (`where uvx`, usually
 1. Connect the server to Claude Code or Claude Desktop (above) and restart the client; `/mcp` in Claude Code
    or the tools icon in Desktop should list `proteus`.
 2. Leave Proteus closed; the server starts its own instance. Mouse-based steps (placing new device types,
-   pressing buttons, the pot, terminal hex mode) move the real mouse; leave it alone while they run.
+   pressing buttons, the pot) move the real mouse; leave it alone while they run.
 3. Attach the lab's `tanım.pdf` to the chat (Desktop: drag it in; Claude Code: give its path) and ask, e.g.:
 
    *"Use the proteus tools to do this lab. Find its template with lab_list, read quirks() first, wire what

@@ -318,8 +318,14 @@ any other MCP server.
 
 ### Later (optional): no mouse at all
 
-- [ ] `sim_click`, `schematic_place_devices`, `terminal_mode` and the crash-report prompt without the real
-      mouse, so the MCP never interrupts the user. Not needed for v1 (owner, 2026-11-17).
+- [x] Crash-report prompt: always a posted Escape (2026-11-17).
+- [x] `terminal_mode`: posted right-click opens the menu, items read and closed with Escape, then the item's
+      WM_COMMAND is posted and the state re-read. Verified with lab 6 (hex on/off, echo on, typed A echoed),
+      cursor never moved by the tool (2026-11-17).
+- [ ] `sim_click`, `schematic_place_devices`: posted mouse messages do not work (Proteus hit-tests the real
+      cursor, see QUIRKS). Remaining routes, for the owner to choose: keep the real mouse (current); hook
+      GetCursorPos/GetAsyncKeyState inside PDS.EXE at run time (DLL injection, invasive; not a binary patch);
+      or place new device types offline by copying their definitions from the library files.
 
 ### 8c: beyond the lab files (after v1.0)
 
