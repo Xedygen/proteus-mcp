@@ -293,6 +293,18 @@ place-devices verification, generator identity clash.
       `schematic_set_property` (CHAACDC=1, CHAVAL=2, HORIZVAL=0.5m) before launch, no GUI input; the wave
       draws and screenshot() captures it (`docs/evidence/scope_1khz.png`). QUIRKS.md and README updated.
 
+## Open work (2026-12-11, from building the 2627 lab5 8251 solution)
+
+- [x] Device-update dialog and drop clicks on a part during schematic_place_devices (6bd6c7a).
+- [x] Reuse a template's unwired placeholder terminal (08611aa); bus entries kept apart and bus taps with a
+      member label (8d0c78d); dead-end junctions pruned on delete (601aa07).
+- [ ] Pin numbers of multi-gate parts: schematic_components reports gate A's numbers for every gate (U9:B of
+      a 74LS27 shows 1, 2, 13 -> 12; Proteus draws 3, 4, 5 -> 6). The embedded pin table holds one gate;
+      the per-gate numbers come from the device's packaging, which is not read yet. Names are right, so
+      wiring by name works; only the reported numbers are wrong.
+- [ ] Moving or rewriting the label of an existing wire (used here through Python to move bus-entry labels
+      next to the bus); no tool does it yet.
+
 ## Milestone 8: v1.0 release, then beyond the labs (owner, 2026-11-17)
 
 Owner's decision (2026-11-17): background mode was a development aid; v1 runs Proteus visibly, and tools that
