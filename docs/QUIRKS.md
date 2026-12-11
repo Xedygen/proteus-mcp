@@ -8,6 +8,15 @@ since then the labs simulate correctly (lab5 display and buttons, lab6 8251, lab
 A dialog whose text is exactly `Symbol "<name>" used but not found in libraries.` is still answered with OK
 and reported in the launch result's `warnings`; any other unknown dialog stops automation.
 
+Two dialogs seen while placing library devices (2026-12-11, 2627 lab5 template):
+
+- `Update all instances of device '4078'?` (title Schematic Capture; buttons Yes / No / Remember...): the
+  template embeds an older library copy of a device than the installed library. Answered **No**, so the design
+  keeps its own copy and parts already on the sheet are not replaced; noted in the session's warnings.
+- **Edit Component** opening during placement: the drop click landed on a part already on the sheet (the
+  free-space check knows wires and pins, not part bodies). It is cancelled, placement mode is left with Escape,
+  the project is restored and schematic_place_devices says which part was hit.
+
 ## Model quirks found while building the labs
 
 - **8251 USART:** after `IN AL, data_port` run `SHR AL, 1` (lab PDFs say so too). Mode 4DH (x1, 8N1) with a

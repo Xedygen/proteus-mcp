@@ -41,8 +41,12 @@ import os as _os
 BACKGROUND = {"on": _os.environ.get("PROTEUS_MCP_BACKGROUND", "0") == "1"}
 
 # Dialog texts that are answered automatically: (title, regex on the message text, button to press).
+# The regex's `note` group (else the whole first text) goes into the session's warnings.
 KNOWN_DIALOGS = [
-    ("Schematic Capture", re.compile(r'^Symbol "(?P<symbol>[^"]+)" used but not found in libraries\.$'), "OK"),
+    ("Schematic Capture", re.compile(r'^Symbol "(?P<note>[^"]+)" used but not found in libraries\.$'), "OK"),
+    # Picking a device whose library copy differs from the one a template embeds (2627 lab5: 4078).  No keeps
+    # the design's own copy, so parts already on the sheet are not swapped behind the user's back.
+    ("Schematic Capture", re.compile(r"^Update all instances of device '(?P<device>[^']+)'\?"), "No"),
 ]
 _JUNK = ("\x87", "\x93", "\x97", "\x9d", "\xaf", "\xa6")
 
@@ -55,6 +59,14 @@ class UnknownDialog(GuiError):
     def __init__(self, title: str, texts: list[str], buttons: list[str]):
         super().__init__(f"unexpected dialog {title!r}: {texts} buttons={buttons}")
         self.title, self.texts, self.buttons = title, texts, buttons
+
+
+class PartHit(GuiError):
+    """A placement click landed on an existing part and opened its Edit Component dialog (now cancelled)."""
+    def __init__(self, ref: str, xy):
+        super().__init__(f"a drop click hit existing part {ref} (its Edit Component dialog opened and was "
+                         f"cancelled); nothing was placed there")
+        self.ref, self.xy = ref, xy
 
 
 @dataclass
@@ -217,7 +229,12 @@ class Session:
             for title, pat, button in KNOWN_DIALOGS:
                 m = pat.match(d["texts"][0]) if d["title"] == title and len(d["texts"]) >= 1 else None
                 if m and _click_button(d["hwnd"], button):
-                    self.warnings.append(m.groupdict().get("symbol") or d["texts"][0])
+                    g = m.groupdict()
+                    if g.get("device"):
+                        self.warnings.append(f"kept the design's own copy of device {g['device']} (answered "
+                                             f"No to 'Update all instances')")
+                    else:
+                        self.warnings.append(g.get("note") or d["texts"][0])
                     break
             else:
                 if raise_unknown:
@@ -886,11 +903,35 @@ class Session:
         time.sleep(1.0)
         self.handle_dialogs()
         x, y = self.sheet_to_screen(frame, size, xy)
-        self.real_click(x, y, hold=0.1)
-        time.sleep(0.6)
-        self.real_click(x, y, hold=0.1)
-        time.sleep(0.8)
+        for _ in range(2):
+            self.real_click(x, y, hold=0.1)
+            time.sleep(0.7)
+            self._cancel_part_hit(xy)
         self.handle_dialogs()
+
+    def _cancel_part_hit(self, xy) -> None:
+        """A click that lands on a part already on the sheet opens that part's Edit Component dialog instead
+        of dropping the new device (seen with a second gate of a 74LS27 next to an 8251).  Cancel it, leave
+        placement mode, and raise PartHit naming the part, so the caller can restore and pick another spot."""
+        d = next((d for d in self.dialogs() if d["title"] == "Edit Component"), None)
+        if d is None:
+            return
+        ref, after_label = "", False
+        for c, cls, t in _children(d["hwnd"]):     # the edit box after the "Part Reference:" label
+            if cls == "Static" and t.replace("&", "").startswith("Part Reference"):
+                after_label = True
+            elif after_label and cls == "Edit":
+                n = win32gui.SendMessage(c, win32con.WM_GETTEXTLENGTH, 0, 0)
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.SendMessageW(c, win32con.WM_GETTEXT, n + 1, buf)
+                ref = buf.value
+                break
+        _click_button(d["hwnd"], "Cancel", post=True)
+        time.sleep(0.5)
+        win32gui.PostMessage(self.edit_window(), win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0)
+        win32gui.PostMessage(self.edit_window(), win32con.WM_KEYUP, win32con.VK_ESCAPE, 0)
+        time.sleep(0.3)
+        raise PartHit(ref or "?", xy)
 
     def delete_part(self, ref: str, timeout: float = 10.0) -> None:
         """Delete one part by reference with Tool > Search & Tag (REF equals `ref`, a new search) and the Delete

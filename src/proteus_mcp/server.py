@@ -515,6 +515,12 @@ def schematic_place_devices(project: str, devices: list[dict]) -> list[dict]:
                 s.place_device(dev, s.sheet_frame(size), size,
                                (round((x + shift[0]) * G), round((y + shift[1]) * G)))
             s.save()
+        except gui.PartHit as e:
+            _end(s)
+            p.write_bytes(snapshot)
+            raise ValueError(f"{e}. Part bodies are not in the free-space check and Proteus drops some grid "
+                             f"steps from the click, so choose a spot further from {e.ref} (open sheet areas "
+                             "work best). The project was restored to its state before the call.") from None
         except BaseException:
             _end(s)
             p.write_bytes(snapshot)
