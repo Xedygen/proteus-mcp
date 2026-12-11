@@ -341,3 +341,16 @@ def test_delete_part_removes_ground_behind_a_junction(lab5_2026):
     holders = schematic._holders(sheet)
     for j in (o for o in sheet.objects if o["type"] == "junction"):
         assert sum(1 for k in j["pointers"] if k) >= 2, f"junction at {j['origin']} left with one wire"
+
+
+def test_bus_tap_is_undone_when_the_label_fails(lab5_2026, monkeypatch):
+    """The entry wire and its label are one edit: if labelling fails, the file is as it was before the tap."""
+    before = lab5_2026.read_bytes()
+
+    def boom(*a, **k):
+        raise dsn.DsnError("label failed")
+
+    monkeypatch.setattr(schematic, "add_wire_label", boom)
+    with pytest.raises(dsn.DsnError, match="label failed"):
+        schematic.tap(lab5_2026, "U6.D", "ADR[0..19]", at_grid=[0, 16], label="A3")
+    assert lab5_2026.read_bytes() == before

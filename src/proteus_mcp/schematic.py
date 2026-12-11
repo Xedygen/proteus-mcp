@@ -648,6 +648,7 @@ def tap(project: str | Path, pin: str, target: str, at_grid: list[float] | None 
     except dsn.DsnError as e:
         raise dsn.DsnError(f"no free route from {pin} to {target} ({e}); pass at_grid or use a terminal")
     style = w["style"] if w["flags"] == 0 else _wire_style(sheet, 0)   # a bus entry is a plain wire
+    before = Path(project).read_bytes() if label is not None else None   # wire and label land together or not at all
     new_key = sheet.new_key()
     j = junctions.get(tuple(t))
     if j is not None and 0 in j["pointers"]:
@@ -669,7 +670,11 @@ def tap(project: str | Path, pin: str, target: str, at_grid: list[float] | None 
     out = {"pin": pin, "resolved": f"{p['name']} (pin {p['number'] or '?'})", "joined": target,
            "junction_grid": [t[0] / GRID, t[1] / GRID], "points_grid": [[q[0] / GRID, q[1] / GRID] for q in pts]}
     if label is not None:
-        out["label"] = add_wire_label(project, pin, label)
+        try:
+            out["label"] = add_wire_label(project, pin, label)
+        except Exception:
+            Path(project).write_bytes(before)      # never leave an unlabelled entry on the bus
+            raise
     return out
 
 
