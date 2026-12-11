@@ -281,3 +281,45 @@ def test_delete_wire_by_point(proj):
     schematic.delete_wire(proj, at_grid=mid)
     sheet = consistent(proj)
     assert all(x["start"] != w["start"] for x in sheet.wires()) or len(sheet.wires()) < len(holders)
+
+
+LAB5_2026 = REPO / "labs" / "2026" / "lab5" / "taslak.pdsprj"
+
+
+@pytest.fixture
+def lab5_2026(tmp_path):
+    if not LAB5_2026.exists():
+        pytest.skip("labs/2026/lab5 not present")
+    p = tmp_path / "l5.pdsprj"
+    shutil.copy(LAB5_2026, p)
+    return p
+
+
+def test_bus_entries_are_separate_nets(lab5_2026):
+    """The latch outputs A0..A15 meet the ADR bus on junctions; each entry is its own net (Proteus names it by
+    its label), so the net of A0 is the A0 wire alone and the bus is bus wires only."""
+    sheet = schematic.load(lab5_2026)
+    a0 = schematic._target_wires(sheet, "A0")
+    assert len(a0) == 1 and a0[0]["flags"] == 0 and a0[0]["labels"][0]["text"] == "A0"
+    bus = schematic._target_wires(sheet, "ADR[0..19]")
+    assert bus and all(w["flags"] == 1 for w in bus)
+
+
+def test_bus_tap_needs_a_member_label(lab5_2026):
+    with pytest.raises(dsn.DsnError, match="label"):
+        schematic.tap(lab5_2026, "U6.A", "ADR[0..19]")
+    with pytest.raises(dsn.DsnError, match="member"):
+        schematic.tap(lab5_2026, "U6.A", "ADR[0..19]", label="A[0..3]")
+
+
+def test_bus_tap_draws_a_labelled_entry(lab5_2026):
+    """A free point inside a bus segment (y=16) is split with a junction; the new wire is a plain wire with the
+    member label, not a bus wire and not tied to a neighbouring entry."""
+    r = schematic.tap(lab5_2026, "U6.D", "ADR[0..19]", at_grid=[0, 16], label="A3")
+    assert r["junction_grid"] == [0.0, 16.0] and r["label"]
+    sheet = consistent(lab5_2026)
+    comp, pin = schematic.find_pin(sheet, "U6", "D")
+    w = next(w for w in sheet.wires() if w["start"] == comp["pointers"][pin["slot"]])
+    assert w["flags"] == 0 and [l["text"] for l in w["labels"]] == ["A3"]
+    assert w["style"] == schematic._wire_style(sheet, 0)
+    assert len(schematic._target_wires(sheet, "A3")) == 2          # the latch's A3 entry and this one

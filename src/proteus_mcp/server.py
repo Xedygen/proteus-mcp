@@ -583,12 +583,15 @@ def schematic_move(project: str, ref: str, x_grid: float, y_grid: float) -> dict
 
 
 @mcp.tool()
-def schematic_tap(project: str, pin: str, target: str, at_grid: list[float] | None = None) -> dict:
+def schematic_tap(project: str, pin: str, target: str, at_grid: list[float] | None = None,
+                  label: str | None = None) -> dict:
     """Wire an unconnected pin onto a net that already has wires, with a junction dot (a T connection):
     `target` is a wired pin ("U2.Q1") or a terminal / wire-label name ("A0"). The nearest free point on that
     net's drawn wires is used, or `at_grid` [x, y] on one of them. Use it when schematic_connect refuses
-    because the other pin already has a wire (e.g. a second gate input on the same signal, a pull-up)."""
-    return schematic.tap(_closed(project), pin, target, at_grid)
+    because the other pin already has a wire (e.g. a second gate input on the same signal, a pull-up).
+    To draw a pin's wire from a bus (target a bus name such as "ADR[0..19]"), pass `label`, the member the
+    pin takes (e.g. "A5"): the wire is labelled with it, as a bus entry must be."""
+    return schematic.tap(_closed(project), pin, target, at_grid, label)
 
 
 @mcp.tool()

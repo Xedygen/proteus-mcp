@@ -499,9 +499,15 @@ def _holders(sheet: dsn.Sheet) -> dict[int, list[tuple[dict, int]]]:
 
 
 def _cluster(sheet: dsn.Sheet, key: int) -> list[dict]:
-    """Every wire joined to wire `key` through junctions (one drawn net fragment)."""
+    """Every wire joined to wire `key` through junctions (one drawn net fragment).
+
+    A junction on a bus joins the bus segments to each other and each entry wire to the bus, but not the entry
+    wires to each other: Proteus names an entry by its own label (seen 2026-12-11: an unlabelled wire on the
+    junction of the template's A0 entry was a net of its own).  So from a plain wire the walk stops at a
+    junction that holds a bus wire, and from a bus wire it follows bus wires only."""
     wires = {w["start"]: w for w in sheet.wires()}
     holders = _holders(sheet)
+    on_bus = key in wires and wires[key]["flags"] == 1
     seen, todo = set(), [key]
     while todo:
         k = todo.pop()
@@ -510,7 +516,11 @@ def _cluster(sheet: dsn.Sheet, key: int) -> list[dict]:
         seen.add(k)
         for o, _ in holders.get(k, []):
             if o["type"] == "junction":
-                todo += [p for p in o["pointers"] if p]
+                ks = [p for p in o["pointers"] if p in wires]
+                if on_bus:
+                    todo += [p for p in ks if wires[p]["flags"] == 1]
+                elif not any(wires[p]["flags"] == 1 for p in ks):
+                    todo += ks
     return [wires[k] for k in seen]
 
 
@@ -584,10 +594,14 @@ def _segments_points(w: dict):
                 yield [x, a[1]]
 
 
-def tap(project: str | Path, pin: str, target: str, at_grid: list[float] | None = None) -> dict:
+def tap(project: str | Path, pin: str, target: str, at_grid: list[float] | None = None,
+        label: str | None = None) -> dict:
     """Wire an unconnected pin onto an existing net: `target` is a wired pin ("U3.A0") or a terminal / wire
     label name.  The nearest free point on that net's wires is found (or `at_grid` [x, y] is used), the wire
-    there is split and a junction dot joins the three wires, as Proteus draws a T connection."""
+    there is split and a junction dot joins the three wires, as Proteus draws a T connection.
+
+    A bus (target "ADR[0..19]") is tapped like Proteus draws a bus entry: the new wire carries `label`, the
+    bus member it takes (e.g. "A5"), which is required, since an unlabelled wire on a bus joins nothing."""
     sheet = load(project)
     ref, pin_name = pin.split(".", 1)
     comp, p = find_pin(sheet, ref, pin_name)
@@ -595,10 +609,22 @@ def tap(project: str | Path, pin: str, target: str, at_grid: list[float] | None 
         raise dsn.DsnError(f"{pin} already has a wire; Proteus allows one wire per pin end")
     if p["hidden"] or p["bus"]:
         raise dsn.DsnError(f"{pin} is a hidden or bus pin")
-    net = _target_wires(sheet, target)
-    net = [w for w in net if w["flags"] == 0]
-    if not net:
-        raise dsn.DsnError(f"{target} has no plain (non-bus) wire to tap")
+    found = _target_wires(sheet, target)
+    plain = [w for w in found if w["flags"] == 0]
+    bus = [w for w in found if w["flags"] == 1]
+    if label is not None:
+        if re.fullmatch(r".+\[\d+\.\.\d+\]", label):
+            raise dsn.DsnError(f"label {label!r} names a whole bus; give the one member this pin takes, e.g. A5")
+        if not bus:
+            raise dsn.DsnError(f"{target} is not a bus; `label` is only for taps onto a bus")
+        net = bus
+    elif plain:
+        net = plain
+    elif bus:
+        raise dsn.DsnError(f"{target} is a bus: pass label= with the member this pin takes (e.g. A5); an "
+                           "unlabelled wire on a bus joins no net")
+    else:
+        raise dsn.DsnError(f"{target} has no wire to tap")
     spots = _hot_spots(sheet)
     junctions = {tuple(o["origin"]): o for o in sheet.objects if o["type"] == "junction"}
     net_keys = {w["start"] for w in net}
@@ -621,6 +647,7 @@ def tap(project: str | Path, pin: str, target: str, at_grid: list[float] | None 
         _check_clear(sheet, pts, [p["xy"], t])
     except dsn.DsnError as e:
         raise dsn.DsnError(f"no free route from {pin} to {target} ({e}); pass at_grid or use a terminal")
+    style = w["style"] if w["flags"] == 0 else _wire_style(sheet, 0)   # a bus entry is a plain wire
     new_key = sheet.new_key()
     j = junctions.get(tuple(t))
     if j is not None and 0 in j["pointers"]:
@@ -628,19 +655,22 @@ def tap(project: str | Path, pin: str, target: str, at_grid: list[float] | None 
         # the pin's part may come after the junction in the file: points[0] goes to the first holder
         if sheet.objects.index(comp) > sheet.objects.index(j):
             pts = pts[::-1]
-        sheet.objects.append({"type": "wire", "start": new_key, "flags": 0, "style": w["style"],
+        sheet.objects.append({"type": "wire", "start": new_key, "flags": 0, "style": style,
                               "labels": [], "points": pts})
     else:
         k1, k2 = _split_wire(sheet, w, t)
         new_key = sheet.new_key()
-        sheet.objects.append({"type": "wire", "start": new_key, "flags": 0, "style": w["style"],
+        sheet.objects.append({"type": "wire", "start": new_key, "flags": 0, "style": style,
                               "labels": [], "points": pts})
         sheet.objects.append({"type": "junction", "origin": t, "pointers": [k1, k2, new_key, 0]})
     comp["pointers"][p["slot"]] = new_key
     sheet.reschedule()
     save(project, sheet)
-    return {"pin": pin, "resolved": f"{p['name']} (pin {p['number'] or '?'})", "joined": target,
-            "junction_grid": [t[0] / GRID, t[1] / GRID], "points_grid": [[q[0] / GRID, q[1] / GRID] for q in pts]}
+    out = {"pin": pin, "resolved": f"{p['name']} (pin {p['number'] or '?'})", "joined": target,
+           "junction_grid": [t[0] / GRID, t[1] / GRID], "points_grid": [[q[0] / GRID, q[1] / GRID] for q in pts]}
+    if label is not None:
+        out["label"] = add_wire_label(project, pin, label)
+    return out
 
 
 def _merge_at(sheet: dsn.Sheet, j: dict) -> None:
