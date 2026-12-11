@@ -323,3 +323,21 @@ def test_bus_tap_draws_a_labelled_entry(lab5_2026):
     assert w["flags"] == 0 and [l["text"] for l in w["labels"]] == ["A3"]
     assert w["style"] == schematic._wire_style(sheet, 0)
     assert len(schematic._target_wires(sheet, "A3")) == 2          # the latch's A3 entry and this one
+
+
+def test_delete_part_removes_ground_behind_a_junction(lab5_2026):
+    """A gate whose two inputs share one GND symbol through a junction (2627 lab5: spare 74LS27 inputs):
+    deleting the gate leaves no junction with a single wire and no GND symbol on a dead stub."""
+    schematic.add_part(lab5_2026, "U5", 8, -10, ref="U20")
+    schematic.add_terminal(lab5_2026, "U20.Q", "GND")
+    schematic.tap(lab5_2026, "U20.D", "U20.Q")
+    before = schematic.load(lab5_2026)
+    n_gnd = sum(o["type"] == "terminal" and o["device"] == "$TERGROUND" for o in before.objects)
+
+    r = schematic.delete_part(lab5_2026, "U20")
+    assert r["terminals_removed"] == [""]                 # the ground symbol (no label text)
+    sheet = consistent(lab5_2026)
+    assert sum(o["type"] == "terminal" and o["device"] == "$TERGROUND" for o in sheet.objects) == n_gnd - 1
+    holders = schematic._holders(sheet)
+    for j in (o for o in sheet.objects if o["type"] == "junction"):
+        assert sum(1 for k in j["pointers"] if k) >= 2, f"junction at {j['origin']} left with one wire"

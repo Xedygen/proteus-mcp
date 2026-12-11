@@ -696,22 +696,44 @@ def _merge_at(sheet: dsn.Sheet, j: dict) -> None:
     sheet.objects = [o for o in sheet.objects if o is not b and o is not j]
 
 
-def _tidy_junctions(sheet: dsn.Sheet, touched: list[dict]) -> int:
-    """After wires were taken off junctions: merge those left with two wires, drop those left with none, and
-    keep used slots first (as Proteus writes them).  Returns the number merged."""
-    merged = 0
-    for j in touched:
-        if not any(o is j for o in sheet.objects):
+def _prune(sheet: dsn.Sheet, work: list[dict]) -> tuple[list[str], int]:
+    """Tidy objects that lost wires: terminals and generators with no wire left go; junctions with none go; a
+    junction with one wire goes with that dead-end wire (and the walk continues at the wire's other end, so a
+    GND symbol behind it goes too); a junction with two wires is merged into one wire; others keep their used
+    slots first (as Proteus writes them).  Returns (names of terminals/generators removed, junctions merged)."""
+    work, gone, merged = list(work), [], 0
+    while work:
+        o = work.pop()
+        if not any(x is o for x in sheet.objects):
             continue
-        keys = [k for k in j["pointers"] if k]
+        keys = [k for k in o["pointers"] if k]
+        if o["type"] in ("terminal", "instrument"):
+            if not keys:
+                sheet.objects = [x for x in sheet.objects if x is not o]
+                gone.append(o["label"]["text"] if o["type"] == "terminal" else o["labels"][0]["text"])
+            continue
         if len(keys) == 2:
-            _merge_at(sheet, j)
+            _merge_at(sheet, o)
             merged += 1
-        elif not keys:
-            sheet.objects = [o for o in sheet.objects if o is not j]
+        elif len(keys) <= 1:
+            dead = set(keys)
+            holders = _holders(sheet)
+            for k in dead:
+                for h, slot in holders.get(k, []):
+                    if h is not o:
+                        h["pointers"][slot] = 0
+                        if h["type"] in ("terminal", "instrument", "junction"):
+                            work.append(h)
+            sheet.objects = [x for x in sheet.objects
+                             if x is not o and not (x["type"] == "wire" and x["start"] in dead)]
         else:
-            j["pointers"] = keys + [0] * (len(j["pointers"]) - len(keys))
-    return merged
+            o["pointers"] = keys + [0] * (len(o["pointers"]) - len(keys))
+    return gone, merged
+
+
+def _tidy_junctions(sheet: dsn.Sheet, touched: list[dict]) -> int:
+    """After wires were taken off junctions, tidy them with _prune.  Returns the number merged."""
+    return _prune(sheet, touched)[1]
 
 
 def delete_wire(project: str | Path, pin: str | None = None, at_grid: list[float] | None = None) -> dict:
@@ -1281,10 +1303,11 @@ def delete_part(project: str | Path, ref: str) -> dict:
                     touched.append(o)
     ids = {id(o) for o in doomed}
     sheet.objects = [o for o in sheet.objects if id(o) not in ids]
-    _tidy_junctions(sheet, touched)
+    wires_gone = len(doomed) - 1 - len(gone)
+    gone += _prune(sheet, touched)[0]       # e.g. a GND symbol behind a junction left with one wire
     sheet.reschedule()
     save(project, sheet)
-    return {"deleted": ref, "wires": len(doomed) - 1 - len(gone), "terminals_removed": gone}
+    return {"deleted": ref, "wires": wires_gone, "terminals_removed": gone}
 
 
 def far_ends(project: str | Path, ref: str) -> list[tuple[str, tuple[int, int]]]:
@@ -1304,34 +1327,7 @@ def prune_orphans(project: str | Path, ends: list[tuple[str, tuple[int, int]]]) 
     junction with two wires is merged into one wire.  Matches what delete_part does offline."""
     sheet = load(project)
     want = set(ends)
-    work = [o for o in sheet.objects if (o["type"], tuple(o.get("origin", ()))) in want]
-    gone, merged = [], 0
-    while work:
-        o = work.pop()
-        if not any(x is o for x in sheet.objects):
-            continue
-        keys = [k for k in o["pointers"] if k]
-        if o["type"] in ("terminal", "instrument"):
-            if not keys:
-                sheet.objects = [x for x in sheet.objects if x is not o]
-                gone.append(o["label"]["text"] if o["type"] == "terminal" else o["labels"][0]["text"])
-            continue
-        if len(keys) == 2:
-            _merge_at(sheet, o)
-            merged += 1
-        elif len(keys) <= 1:
-            dead = set(keys)
-            holders = _holders(sheet)
-            for k in dead:
-                for h, slot in holders.get(k, []):
-                    if h is not o:
-                        h["pointers"][slot] = 0
-                        if h["type"] in ("terminal", "instrument", "junction"):
-                            work.append(h)
-            sheet.objects = [x for x in sheet.objects
-                             if x is not o and not (x["type"] == "wire" and x["start"] in dead)]
-        else:
-            o["pointers"] = keys + [0] * (len(o["pointers"]) - len(keys))
+    gone, merged = _prune(sheet, [o for o in sheet.objects if (o["type"], tuple(o.get("origin", ()))) in want])
     sheet.reschedule()
     save(project, sheet)
     return {"terminals_removed": gone, "junctions_merged": merged}
