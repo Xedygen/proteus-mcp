@@ -654,7 +654,8 @@ def schematic_add_terminal(project: str, pin: str, net: str, distance_grid: int 
     "VEE" or "V+" a labelled power symbol (Proteus drives that rail at its voltage); any other name a named terminal,
     and all pins with terminals (or wire labels / bus members) of the same name are connected, e.g. "AD0"
     joins the AD0 line of an AD[0..15] bus. Placed `distance_grid` steps out on the side the pin faces;
-    refuses a position that would touch another pin or wire."""
+    refuses a position that would touch another pin or wire. If an unwired terminal of that name already
+    sits straight out from the pin (a template's placeholder), the pin is wired to it instead (reused=true)."""
     return schematic.add_terminal(_closed(project), pin, net, distance_grid)
 
 

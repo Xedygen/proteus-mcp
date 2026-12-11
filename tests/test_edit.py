@@ -180,6 +180,28 @@ def test_supply_names_become_power_terminals(proj):
     assert {"+12V", "VEE"} <= texts
 
 
+def test_unwired_placeholder_terminal_is_reused(proj):
+    """A template's unwired terminal straight out from the pin (2627 lab5: 8251CS beside the 74154) gets the
+    wire; no second terminal of that name is stacked on it."""
+    first = schematic.add_terminal(proj, "U2.Q7", "SPARE", distance_grid=4)
+    sheet = schematic.load(proj)                     # make it a placeholder: drop the wire, keep the terminal
+    term = next(o for o in sheet.objects if o["type"] == "terminal" and o["label"]["text"] == "SPARE")
+    key = term["pointers"][0]
+    sheet.objects = [o for o in sheet.objects if not (o["type"] == "wire" and o["start"] == key)]
+    term["pointers"][0] = 0
+    comp = sheet.component("U2")
+    comp["pointers"] = [0 if k == key else k for k in comp["pointers"]]
+    sheet.reschedule()
+    schematic.save(proj, sheet)
+
+    r = schematic.add_terminal(proj, "U2.Q7", "SPARE")
+    assert r.get("reused") and r["terminal_grid"] == first["terminal_grid"]
+    sheet = consistent(proj)
+    assert sum(o["type"] == "terminal" and o["label"]["text"] == "SPARE" for o in sheet.objects) == 1
+    # a different name still gets its own terminal
+    assert not schematic.add_terminal(proj, "U2.Q6", "OTHER").get("reused")
+
+
 def test_crowded_terminals_step_out(proj):
     """The lab5 display pins are half a grid apart: their terminals form a staircase whose labels and wires
     stay apart (checked in Proteus 2026-11-16)."""

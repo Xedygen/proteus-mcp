@@ -321,6 +321,34 @@ def _boxes_meet(a, b) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def _spare_terminal(sheet: dsn.Sheet, p: dict, net: str, kind: str, facing: str | None,
+                    distance_grid: int):
+    """An unwired terminal named `net` that faces the same way as pin `p` and whose connection point lies
+    straight out from the pin, at least `distance_grid` steps away and with a clear path: (terminal, point).
+    The nearest one wins; None if there is none."""
+    if kind not in ("$TERDEFAULT", "$TERBUS"):
+        return None
+    best = None
+    for o in sheet.objects:
+        if (o["type"] != "terminal" or o["device"] != kind or o["label"]["text"] != net
+                or any(o["pointers"]) or _FACING.get((kind, o["transform"].hex())) != facing):
+            continue
+        conn = _TERMINALS[(kind, facing)][1]
+        cp = [o["origin"][0] + conn[0], o["origin"][1] + conn[1]]
+        dx, dy = cp[0] - p["xy"][0], cp[1] - p["xy"][1]
+        ox, oy = p["out"]
+        steps = (dx * ox + dy * oy) / GRID
+        if dx * oy - dy * ox != 0 or steps != int(steps) or not distance_grid <= steps <= distance_grid + 16:
+            continue                                     # not on the pin's line, off grid, or out of reach
+        try:
+            _check_clear(sheet, [p["xy"], cp], [p["xy"], cp])
+        except dsn.DsnError:
+            continue
+        if best is None or steps < best[0]:
+            best = (steps, o, cp)
+    return None if best is None else best[1:]
+
+
 def add_terminal(project: str | Path, pin: str, net: str, distance_grid: int = 2) -> dict:
     """Attach a terminal to an unconnected pin ("REF.PIN"): `net` = "GND", "VCC"/"POWER", or any net name
     (pins with terminals of the same name are connected, like wire labels).  The terminal is placed two grid
@@ -357,6 +385,24 @@ def add_terminal(project: str | Path, pin: str, net: str, distance_grid: int = 2
     else:
         facing = None
     transform, conn, label_off, label_tf = _TERMINALS[(kind, facing)]
+    spare = _spare_terminal(sheet, p, net, kind, facing, distance_grid)
+    if spare is not None:
+        # a template's unwired placeholder (2627 lab5: 8251CS beside the 74154): wire to it instead of
+        # stacking a second terminal with the same name on top of it
+        term, t = spare
+        key = sheet.new_key()
+        order = {id(o): i for i, o in enumerate(sheet.objects)}
+        points = [p["xy"], t] if order[id(comp)] < order[id(term)] else [t, p["xy"]]
+        flags = 1 if kind == "$TERBUS" else 0
+        sheet.objects.append({"type": "wire", "start": key, "flags": flags, "style": _wire_style(sheet, flags),
+                              "labels": [], "points": points})
+        term["pointers"][0] = key
+        comp["pointers"][p["slot"]] = key
+        sheet.reschedule()
+        save(project, sheet)
+        return {"pin": pin, "resolved": f"{p['name']} (pin {p['number'] or '?'})", "terminal": kind, "net": net,
+                "terminal_grid": [t[0] / GRID, t[1] / GRID], "reused": True,
+                "note": "wired to the unconnected terminal of that name already on the sheet"}
     # step further out when the symbol or its label would land on a neighbour's (pins half a grid apart,
     # power symbols that stick out sideways); a label overlap alone is cosmetic, so the nearest clear spot
     # is used, with a note, when no spot avoids it
