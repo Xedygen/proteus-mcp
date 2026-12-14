@@ -141,12 +141,25 @@ def _overlaps(a, b, c, d) -> bool:
     return False
 
 
-def _check_clear(sheet: dsn.Sheet, points: list[list[int]], allowed: list[list[int]]) -> None:
-    """Refuse a new wire that would touch any existing connection point other than its own pins: in Proteus
-    that looks like (and after any later edit becomes) a real connection."""
+def _check_clear(sheet: dsn.Sheet, points: list[list[int]], allowed: list[list[int]],
+                 body: list[int] | None = None) -> None:
+    """Refuse a new wire that would touch any existing connection point other than its own pins, or end or turn
+    on an existing wire: in Proteus that looks like (and after any later edit becomes) a real connection.
+    `body` is a terminal's symbol origin beyond the wire's last point: its stretch must miss connection points
+    too, but the symbol itself does not connect, so it may lie on a wire."""
     allow = {tuple(p) for p in allowed}
+    for q in points:
+        if tuple(q) in allow:
+            continue
+        for w in sheet.wires():
+            for c, d in zip(w["points"], w["points"][1:]):
+                if _on_segment(q, c, d):
+                    g = lambda p: [p[0] / GRID, p[1] / GRID]
+                    raise dsn.DsnError(f"route {[g(p) for p in points]}: its point {g(q)} lies on the existing "
+                                       f"wire segment {g(c)}-{g(d)}; choose another via_x_grid or distance")
+    stretch = points + [body] if body else points
     for spot in _hot_spots(sheet) - allow:
-        for a, b in zip(points, points[1:]):
+        for a, b in zip(stretch, stretch[1:]):
             if _on_segment(spot, a, b):
                 raise dsn.DsnError(f"route {[[q / GRID for q in p] for p in points]} touches an existing "
                                    f"connection point at {[spot[0] / GRID, spot[1] / GRID]}; "
@@ -321,6 +334,17 @@ def _boxes_meet(a, b) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def _crosses(a, b, c, d) -> bool:
+    """Orthogonal segments a-b and c-d cross at a point inside a-b (a lead drawn over another wire)."""
+    if a[1] == b[1] and c[0] == d[0]:
+        return (min(a[0], b[0]) < c[0] < max(a[0], b[0])
+                and min(c[1], d[1]) <= a[1] <= max(c[1], d[1]))
+    if a[0] == b[0] and c[1] == d[1]:
+        return (min(a[1], b[1]) < c[1] < max(a[1], b[1])
+                and min(c[0], d[0]) <= a[0] <= max(c[0], d[0]))
+    return False
+
+
 def _spare_terminal(sheet: dsn.Sheet, p: dict, net: str, kind: str, facing: str | None,
                     distance_grid: int):
     """An unwired terminal named `net` that faces the same way as pin `p` and whose connection point lies
@@ -439,17 +463,20 @@ def add_terminal(project: str | Path, pin: str, net: str, distance_grid: int = 2
     # ties go to the nearer spot and the default side
     best, note, last = None, None, None
     for distance in range(distance_grid, distance_grid + 17):
-        if best is not None and best[0][:2] == (0, 0) and best[0][2:4] <= (distance - distance_grid, 0):
+        if best is not None and best[0][:3] == (0, 0, 0) and best[0][3:5] <= (distance - distance_grid, 0):
             break                                        # nothing further out can score better
         t = [p["xy"][0] + distance * GRID * out[0], p["xy"][1] + distance * GRID * out[1]]
         origin = [t[0] - conn[0], t[1] - conn[1]]
         try:
-            _check_clear(sheet, [p["xy"], t, origin], [p["xy"]])
+            _check_clear(sheet, [p["xy"], t], [p["xy"]], body=origin)
         except dsn.DsnError as e:
             last = e
             continue
         lead = (min(p["xy"][0], t[0]), min(p["xy"][1], t[1]), max(p["xy"][0], t[0]), max(p["xy"][1], t[1]))
         lead_hits = sum(_boxes_meet(lead, b) for b in taken)
+        # a lead across another wire (an address bus between the pin and a far spot) puts the terminal on the
+        # wrong side of it: worse than any label overlap, so the nearest spot before the wire wins
+        crossed = sum(_crosses(p["xy"], t, c, d) for w in sheet.wires() for c, d in zip(w["points"], w["points"][1:]))
         for side, (off, tf) in enumerate(sides):
             lxy = [origin[0] + off[0], origin[1] + off[1]]
             mine = _terminal_boxes(kind, facing, origin, text, (lxy, bytes.fromhex(tf)))
@@ -458,13 +485,15 @@ def add_terminal(project: str | Path, pin: str, net: str, distance_grid: int = 2
             soft = sum(_boxes_meet(a, b) for a in mine for b in reserved)
             # the non-default side costs eight steps: a label there lies across where a part placed later
             # beside this one (the next of a row) would run its lead, so a row keeps one staircase
-            score = (hard, blocks, soft + distance - distance_grid + 8 * side, side, distance)
+            score = (crossed, hard, blocks, soft + distance - distance_grid + 8 * side, side, distance)
             if best is None or score < best[0]:
                 best = (score, t, origin, lxy, tf)
     if best is None:
         raise last
-    (hard, *_), t, origin, label_xy, label_tf = best
-    if hard:
+    (crossed, hard, *_), t, origin, label_xy, label_tf = best
+    if crossed:
+        note = "its lead crosses a wire (no clear spot before it); check with screenshot_part"
+    elif hard:
         note = "its label touches a neighbouring terminal's label or a wire; check with screenshot_part"
     template = next((o for o in sheet.objects if o["type"] == "terminal"), None)
     label_style = template["label"]["style"] if template else _TERMINAL_LABEL_STYLE

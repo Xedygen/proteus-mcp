@@ -373,3 +373,23 @@ def test_delete_wire_keeps_template_bus_junctions(lab5_2026):
     schematic.tap(lab5_2026, "U6.D", "ADR[0..19]", at_grid=[0, 14], label="A12")
     schematic.delete_wire(lab5_2026, pin="U6.D")
     assert bus_state(consistent(lab5_2026)) == before
+
+
+def test_route_may_not_end_inside_a_wire(lab5_2026):
+    """A wire that stops on another wire's segment looks like a T joint in Proteus (and becomes one after an
+    edit there), so the clearance check refuses it."""
+    sheet = schematic.load(lab5_2026)
+    g = schematic.GRID
+    with pytest.raises(dsn.DsnError, match="lies on the existing wire"):
+        schematic._check_clear(sheet, [[3 * g, 16 * g], [0, 16 * g]], [[3 * g, 16 * g]])
+
+
+def test_terminal_lead_stays_off_the_bus(lab5_2026):
+    """A gate input three steps right of the ADR bus: its terminal must not sit on the bus or reach across it
+    to a spot where the label is clear (seen 2026-12-14: A12 put on the bus at x=0)."""
+    schematic.add_part(lab5_2026, "U5", 6, 16, ref="U20")         # input D at (3, 16), facing the bus
+    r = schematic.add_terminal(lab5_2026, "U20.D", "A12")
+    sheet = consistent(lab5_2026)
+    comp, pin = schematic.find_pin(sheet, "U20", "D")
+    w = next(w for w in sheet.wires() if w["start"] == comp["pointers"][pin["slot"]])
+    assert min(q[0] for q in w["points"]) > 0, r                    # the bus runs along x=0
