@@ -597,8 +597,8 @@ def schematic_tap(project: str, pin: str, target: str, at_grid: list[float] | No
 @mcp.tool()
 def schematic_delete_wire(project: str, pin: str | None = None, at_grid: list[float] | None = None) -> dict:
     """Delete one wire: the wire on pin "REF.PIN", or the wire passing through grid point `at_grid` [x, y].
-    A terminal at its end goes too; a junction left with two wires is merged back into one wire. Use it to
-    undo a wrong connection or free a pin."""
+    A terminal at its end goes too. A junction left with two wires stays, as Proteus leaves it (templates
+    have such bare junctions on their buses). Use it to undo a wrong connection or free a pin."""
     return schematic.delete_wire(_closed(project), pin, at_grid)
 
 

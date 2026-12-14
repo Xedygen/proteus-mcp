@@ -74,13 +74,16 @@ def test_tap_then_delete(proj):
         if done:
             break
     assert done, "no tap possible on the template"
-    n_before = len(schematic.load(TEMPLATE).wires())
     sheet = consistent(proj)
+    n_tapped = len(sheet.wires())
     j = [o for o in sheet.objects if o["type"] == "junction" and o["origin"] == [round(v * schematic.GRID) for v in done["junction_grid"]]]
-    assert j and sum(1 for k in j[0]["pointers"] if k) >= 3
+    n_on_j = sum(1 for k in j[0]["pointers"] if k) if j else 0
+    assert n_on_j >= 3
     r = schematic.delete_wire(proj, pin=done["pin"])
     sheet = consistent(proj)
-    assert len(sheet.wires()) == n_before             # the tap wire gone, split halves joined again
+    assert len(sheet.wires()) == n_tapped - 1         # only the tap wire goes; a split wire stays split, as in Proteus
+    j = [o for o in sheet.objects if o["type"] == "junction" and o["origin"] == j[0]["origin"]]
+    assert j and sum(1 for k in j[0]["pointers"] if k) == n_on_j - 1
 
 
 def test_connect_falls_back_to_tap(proj):
@@ -131,13 +134,14 @@ def test_move_keeps_wire_direction(proj):
 
 
 def test_delete_part_tidies_junctions(proj):
-    """Deleting a part whose wire ends on a junction merges the junction away when two wires remain."""
+    """Deleting a part whose wire ends on a junction keeps the junction when two wires remain (Proteus does the
+    same), with its used slots first."""
     schematic.connect(proj, "U2.Q2", "U3.PA0")
     r = schematic.tap(proj, "RES#0010.1", "U3.PA0")
     n_j = sum(1 for o in schematic.load(proj).objects if o["type"] == "junction")
     schematic.delete_part(proj, "RES#0010")
     sheet = consistent(proj)
-    assert sum(1 for o in sheet.objects if o["type"] == "junction") == n_j - 1
+    assert sum(1 for o in sheet.objects if o["type"] == "junction") == n_j
     for o in sheet.objects:
         if o["type"] == "junction":
             ks = o["pointers"]
@@ -354,3 +358,18 @@ def test_bus_tap_is_undone_when_the_label_fails(lab5_2026, monkeypatch):
     with pytest.raises(dsn.DsnError, match="label failed"):
         schematic.tap(lab5_2026, "U6.D", "ADR[0..19]", at_grid=[0, 16], label="A3")
     assert lab5_2026.read_bytes() == before
+
+
+def test_delete_wire_keeps_template_bus_junctions(lab5_2026):
+    """The 2627 lab5 ADR bus has bare two-wire junctions (A12..A14 rows at x=0).  An entry tapped onto one and
+    deleted again must leave the junction and the bus segments exactly as the template has them."""
+    def bus_state(sheet):
+        js = {tuple(o["origin"]) for o in sheet.objects if o["type"] == "junction"}
+        ws = sorted(tuple(map(tuple, w["points"])) for w in sheet.wires())
+        return js, ws
+
+    before = bus_state(schematic.load(lab5_2026))
+    assert (0, 14 * schematic.GRID) in before[0]
+    schematic.tap(lab5_2026, "U6.D", "ADR[0..19]", at_grid=[0, 14], label="A12")
+    schematic.delete_wire(lab5_2026, pin="U6.D")
+    assert bus_state(consistent(lab5_2026)) == before

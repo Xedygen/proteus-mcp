@@ -197,7 +197,7 @@ If Claude Desktop cannot find `uvx`, use its full path (`where uvx`, usually
 | `schematic_components` | Parts, values, properties, pins with grid positions and connection state (unannotated parts as `RES#0010`, the netlist's names) |
 | `schematic_connect` | Orthogonal wire between two unconnected pins, e.g. `U2.Q1` to `U3.A0`; if one of them is already wired it taps that net instead |
 | `schematic_tap` | Wire a free pin onto an existing net (a wired pin, terminal or wire label) with a junction dot; onto a bus (`ADR[0..19]`) with `label=` the member it takes (`A5`), drawn as a labelled bus entry |
-| `schematic_delete_wire` | Delete the wire on a pin or at a point; a junction left with two wires is merged away |
+| `schematic_delete_wire` | Delete the wire on a pin or at a point; a junction left with two wires stays, as in Proteus |
 | `schematic_add_part` | Place a copy of a part already in the design (e.g. a resistor or a 74HC373) with its own reference, optionally rotated or mirrored |
 | `schematic_add_terminal`, `schematic_add_terminals` | GND, power or named-net terminal on a pin (`AD0` joins the AD bus line). Supply names (`+12V`, `-5V`, `VEE`, `V+`) become a labelled power terminal, so Proteus drives that rail. An unwired terminal of that name straight out from the pin (a template's placeholder) is wired to instead. The plural takes a list |
 | `schematic_add_wire_label` | Name a net with a wire label; wires and terminals with the same name are one net (the label is placed clear of pins and of bodies estimated from pin positions; a body that extends past its pins, like the 7-segment display, can still be overlapped, so pass `at_grid` then) |

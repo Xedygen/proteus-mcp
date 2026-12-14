@@ -678,35 +678,14 @@ def tap(project: str | Path, pin: str, target: str, at_grid: list[float] | None 
     return out
 
 
-def _merge_at(sheet: dsn.Sheet, j: dict) -> None:
-    """A junction left with exactly two wires: join them into one wire and drop the junction."""
-    keys = [k for k in j["pointers"] if k]
-    wires = {w["start"]: w for w in sheet.wires()}
-    a, b = wires[keys[0]], wires[keys[1]]
-    holders = _holders(sheet)
-    ha = next(h for h in holders[a["start"]] if h[0] is not j)
-    hb = next(h for h in holders[b["start"]] if h[0] is not j)
-    pa = a["points"] if a["points"][-1] == j["origin"] else a["points"][::-1]   # holder a .. junction
-    pb = b["points"] if b["points"][0] == j["origin"] else b["points"][::-1]    # junction .. holder b
-    pts = pa + pb[1:]
-    order = {id(o): i for i, o in enumerate(sheet.objects)}
-    if (order[id(ha[0])], ha[1]) > (order[id(hb[0])], hb[1]):
-        pts = pts[::-1]
-    try:
-        pts = _simplify(pts)
-    except dsn.DsnError:
-        pass
-    a["points"], a["labels"] = pts, a["labels"] + b["labels"]
-    hb[0]["pointers"][hb[1]] = a["start"]
-    sheet.objects = [o for o in sheet.objects if o is not b and o is not j]
-
-
 def _prune(sheet: dsn.Sheet, work: list[dict]) -> tuple[list[str], int]:
     """Tidy objects that lost wires: terminals and generators with no wire left go; junctions with none go; a
     junction with one wire goes with that dead-end wire (and the walk continues at the wire's other end, so a
-    GND symbol behind it goes too); a junction with two wires is merged into one wire; others keep their used
-    slots first (as Proteus writes them).  Returns (names of terminals/generators removed, junctions merged)."""
-    work, gone, merged = list(work), [], 0
+    GND symbol behind it goes too); others, also those left with two wires, stay and keep their used slots
+    first (as Proteus writes them).  Proteus keeps a two-wire junction too, and lab templates have such bare
+    junctions on their buses (2627 lab5 ADR bus), so merging one would change the template.  Returns the
+    names of terminals/generators removed."""
+    work, gone = list(work), []
     while work:
         o = work.pop()
         if not any(x is o for x in sheet.objects):
@@ -717,10 +696,7 @@ def _prune(sheet: dsn.Sheet, work: list[dict]) -> tuple[list[str], int]:
                 sheet.objects = [x for x in sheet.objects if x is not o]
                 gone.append(o["label"]["text"] if o["type"] == "terminal" else o["labels"][0]["text"])
             continue
-        if len(keys) == 2:
-            _merge_at(sheet, o)
-            merged += 1
-        elif len(keys) <= 1:
+        if len(keys) <= 1:
             dead = set(keys)
             holders = _holders(sheet)
             for k in dead:
@@ -733,17 +709,13 @@ def _prune(sheet: dsn.Sheet, work: list[dict]) -> tuple[list[str], int]:
                              if x is not o and not (x["type"] == "wire" and x["start"] in dead)]
         else:
             o["pointers"] = keys + [0] * (len(o["pointers"]) - len(keys))
-    return gone, merged
-
-
-def _tidy_junctions(sheet: dsn.Sheet, touched: list[dict]) -> int:
-    """After wires were taken off junctions, tidy them with _prune.  Returns the number merged."""
-    return _prune(sheet, touched)[1]
+    return gone
 
 
 def delete_wire(project: str | Path, pin: str | None = None, at_grid: list[float] | None = None) -> dict:
     """Delete one wire: the one on pin "REF.PIN", or the one passing through grid point `at_grid`.  A terminal
-    left with no wire goes too; a junction left with two wires is merged into one wire."""
+    left with no wire goes too; a junction left with one wire goes with that dead end, one left with two
+    wires stays (as in Proteus)."""
     sheet = load(project)
     if pin:
         ref, pin_name = pin.split(".", 1)
@@ -762,7 +734,7 @@ def delete_wire(project: str | Path, pin: str | None = None, at_grid: list[float
     else:
         raise dsn.DsnError("give pin or at_grid")
     wire = next(w for w in sheet.wires() if w["start"] == key)
-    removed_terms, merged = [], 0
+    removed_terms = []
     doomed = [wire]
     touched = []
     for o, slot in _holders(sheet).get(key, []):
@@ -774,11 +746,11 @@ def delete_wire(project: str | Path, pin: str | None = None, at_grid: list[float
             touched.append(o)
     ids = {id(o) for o in doomed}
     sheet.objects = [o for o in sheet.objects if id(o) not in ids]
-    merged = _tidy_junctions(sheet, touched)
+    _prune(sheet, touched)
     sheet.reschedule()
     save(project, sheet)
     return {"deleted_wire_points_grid": [[q[0] / GRID, q[1] / GRID] for q in wire["points"]],
-            "terminals_removed": removed_terms, "junctions_merged": merged}
+            "terminals_removed": removed_terms}
 
 
 def _label_spot(sheet: dsn.Sheet, segs: list, name: str):
@@ -1309,7 +1281,7 @@ def delete_part(project: str | Path, ref: str) -> dict:
     ids = {id(o) for o in doomed}
     sheet.objects = [o for o in sheet.objects if id(o) not in ids]
     wires_gone = len(doomed) - 1 - len(gone)
-    gone += _prune(sheet, touched)[0]       # e.g. a GND symbol behind a junction left with one wire
+    gone += _prune(sheet, touched)       # e.g. a GND symbol behind a junction left with one wire
     sheet.reschedule()
     save(project, sheet)
     return {"deleted": ref, "wires": wires_gone, "terminals_removed": gone}
@@ -1328,14 +1300,14 @@ def far_ends(project: str | Path, ref: str) -> list[tuple[str, tuple[int, int]]]
 def prune_orphans(project: str | Path, ends: list[tuple[str, tuple[int, int]]]) -> dict:
     """After Proteus deleted a part with its wires, tidy what it leaves at the far ends (`ends` from far_ends,
     taken before the delete): terminals and generators with no wire left go, junctions with none go, a
-    junction with one wire goes with that dead-end wire (and the walk continues at the wire's other end), and a
-    junction with two wires is merged into one wire.  Matches what delete_part does offline."""
+    junction with one wire goes with that dead-end wire (and the walk continues at the wire's other end); one
+    with two wires stays.  Matches what delete_part does offline."""
     sheet = load(project)
     want = set(ends)
-    gone, merged = _prune(sheet, [o for o in sheet.objects if (o["type"], tuple(o.get("origin", ()))) in want])
+    gone = _prune(sheet, [o for o in sheet.objects if (o["type"], tuple(o.get("origin", ()))) in want])
     sheet.reschedule()
     save(project, sheet)
-    return {"terminals_removed": gone, "junctions_merged": merged}
+    return {"terminals_removed": gone}
 
 
 def rename_label(project: str | Path, old: str, new: str) -> dict:
